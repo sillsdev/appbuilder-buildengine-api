@@ -339,27 +339,24 @@ async function fetchAllAppVersionsFromManifest(
     log(`manifest media type: ${manifest['mediaType'] ?? 'unknown'} for ${imageTag}`);
 
     // Locate config digest in manifest (schema v2) to fetch the image config with labels
-    const configDigest =
-      manifest['mediaType'] === DOCKER_DIST
-        ? manifest['manifests'][0]['digest']
-        : manifest['config']['digest'];
-    if (!configDigest) {
+    const digest = manifest['manifests'][0]['digest'];
+    if (!digest) {
       return fail(log(`no config digest found in manifest for ${imageTag}`));
     }
 
-    log(`found config digest: ${configDigest} for ${imageTag}`);
+    log(`found config digest: ${digest} for ${imageTag}`);
 
     // Get a download URL for the config blob and fetch it
-    log(`getDownloadUrlForLayer for ${configDigest}`);
+    log(`getDownloadUrlForLayer for ${digest}`);
     const dl = await client.send(
       new GetDownloadUrlForLayerCommand({
         repositoryName: repoName,
-        layerDigest: configDigest
+        layerDigest: digest
       })
     );
     const url = dl['downloadUrl'];
     if (!url) {
-      return fail(log(`no downloadUrl for config ${configDigest}`));
+      return fail(log(`no downloadUrl for config ${digest}`));
     }
 
     log(`fetching config from URL for ${imageTag}`);
