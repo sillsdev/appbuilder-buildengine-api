@@ -298,15 +298,20 @@ async function fetchAllAppVersionsFromManifest(
   imageTag: string,
   log: Logger
 ): Promise<Map<ApplicationType, string> | null> {
+  const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
+  const DOCKER_DIST = 'application/vnd.docker.distribution.manifest.v2+json';
+
   try {
     log(`batchGetImage for ${imageTag}`);
     const resp = await client.send(
       new BatchGetImageCommand({
         repositoryName: repoName,
         imageIds: [{ imageTag: imageTag }],
-        acceptedMediaTypes: ['application/vnd.oci.image.manifest.v1+json']
+        acceptedMediaTypes: [DOCKER_DIST, OCI_MANIFEST]
       })
     );
+
+    log(`received response:\n${JSON.stringify(resp)}`);
 
     const images = resp['images'];
     if (!images) {
@@ -331,9 +336,13 @@ async function fetchAllAppVersionsFromManifest(
     }
 
     log(`manifest schema version: ${manifest['schemaVersion'] ?? 'unknown'} for ${imageTag}`);
+    log(`manifest media type: ${manifest['mediaType'] ?? 'unknown'} for ${imageTag}`);
 
     // Locate config digest in manifest (schema v2) to fetch the image config with labels
-    const configDigest = manifest['config']['digest'];
+    const configDigest =
+      manifest['mediaType'] === DOCKER_DIST
+        ? manifest['manifests'][0]['digest']
+        : manifest['config']['digest'];
     if (!configDigest) {
       return fail(log(`no config digest found in manifest for ${imageTag}`));
     }
