@@ -304,10 +304,7 @@ async function fetchAllAppVersionsFromManifest(
       new BatchGetImageCommand({
         repositoryName: repoName,
         imageIds: [{ imageTag: imageTag }],
-        acceptedMediaTypes: [
-          'application/vnd.docker.distribution.manifest.v2+json',
-          'application/vnd.oci.image.manifest.v1+json'
-        ]
+        acceptedMediaTypes: ['application/vnd.oci.image.manifest.v1+json']
       })
     );
 
