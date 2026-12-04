@@ -325,6 +325,8 @@ async function fetchAllAppVersionsFromManifest(
       return fail(log(`imageManifest missing for ${imageTag}`));
     }
 
+    log(`received manifest:\n${imageManifest}`);
+
     log(`parsing manifest JSON for ${imageTag}`);
     let manifest;
     try {
@@ -339,7 +341,7 @@ async function fetchAllAppVersionsFromManifest(
     log(`manifest media type: ${manifest['mediaType'] ?? 'unknown'} for ${imageTag}`);
 
     // Locate config digest in manifest (schema v2) to fetch the image config with labels
-    const digest = manifest['manifests'][0]['digest'];
+    const digest = manifest['manifests']?.[0]?.['digest'] ?? manifest['config']?.digest;
     if (!digest) {
       return fail(log(`no config digest found in manifest for ${imageTag}`));
     }
