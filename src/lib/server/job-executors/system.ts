@@ -299,49 +299,89 @@ async function fetchAllAppVersionsFromManifest(
   log: Logger
 ): Promise<Map<ApplicationType, string> | null> {
   const OCI_MANIFEST = 'application/vnd.oci.image.manifest.v1+json';
+  const OCI_INDEX = 'application/vnd.oci.image.index.v1+json';
   const DOCKER_DIST = 'application/vnd.docker.distribution.manifest.v2+json';
+  const DOCKER_LIST = 'application/vnd.docker.distribution.manifest.list.v2+json';
+  const ACCEPTED = [DOCKER_DIST, OCI_MANIFEST, OCI_INDEX, DOCKER_LIST];
 
-  try {
-    log(`batchGetImage for ${imageTag}`);
+  type ManifestDescriptor = {
+    mediaType?: string;
+    digest?: string;
+    platform?: { architecture?: string; os?: string };
+    annotations?: Record<string, string>;
+  };
+  type Manifest = {
+    schemaVersion?: number;
+    mediaType?: string;
+    config?: { digest?: string };
+    manifests?: ManifestDescriptor[];
+  };
+
+  const getManifest = async (
+    imageId: { imageTag?: string; imageDigest?: string },
+    label: string
+  ): Promise<Manifest | null> => {
+    log(`batchGetImage for ${label}`);
     const resp = await client.send(
       new BatchGetImageCommand({
         repositoryName: repoName,
-        imageIds: [{ imageTag: imageTag }],
-        acceptedMediaTypes: [DOCKER_DIST, OCI_MANIFEST]
+        imageIds: [imageId],
+        acceptedMediaTypes: ACCEPTED
       })
     );
 
-    log(`received response:\n${JSON.stringify(resp)}`);
-
-    const images = resp['images'];
-    if (!images) {
-      return fail(log(`no images returned for tag ${imageTag}`));
+    if (resp.failures?.length) {
+      log(`batchGetImage failures for ${label}: ${JSON.stringify(resp.failures)}`);
     }
 
-    log(`received ${images.length} image(s) for tag ${imageTag}`);
-
-    const imageManifest = images[0]['imageManifest'];
+    const imageManifest = resp.images?.[0]?.imageManifest;
     if (!imageManifest) {
-      return fail(log(`imageManifest missing for ${imageTag}`));
+      return fail(log(`imageManifest missing for ${label}`));
     }
 
-    log(`received manifest:\n${imageManifest}`);
+    log(`received manifest for ${label}:\n${imageManifest}`);
 
-    log(`parsing manifest JSON for ${imageTag}`);
-    let manifest;
     try {
-      manifest = JSON.parse(imageManifest);
+      const manifest = JSON.parse(imageManifest) as Manifest;
+      log(`manifest schema version: ${manifest.schemaVersion ?? 'unknown'} for ${label}`);
+      log(`manifest media type: ${manifest.mediaType ?? 'unknown'} for ${label}`);
+      return manifest;
     } catch {
-      return fail(
-        log(`unable to decode manifest JSON for ${imageTag}\nManifest:\n${imageManifest ?? ''}`)
+      return fail(log(`unable to decode manifest JSON for ${label}`));
+    }
+  };
+
+  try {
+    let manifest = await getManifest({ imageTag }, imageTag);
+    if (!manifest) return null;
+
+    // Multi-platform image index / manifest list: resolve to the linux/amd64 image manifest,
+    // skipping attestation manifests (platform unknown/unknown)
+    if (manifest.manifests?.length) {
+      const candidates = manifest.manifests.filter(
+        (m) =>
+          m.annotations?.['vnd.docker.reference.type'] !== 'attestation-manifest' &&
+          m.platform?.os !== 'unknown'
       );
+      const platformManifest =
+        candidates.find(
+          (m) => m.platform?.os === 'linux' && m.platform?.architecture === 'amd64'
+        ) ?? candidates[0];
+      if (!platformManifest?.digest) {
+        return fail(log(`no platform manifest found in image index for ${imageTag}`));
+      }
+      log(
+        `image index for ${imageTag}; using ${platformManifest.platform?.os}/${platformManifest.platform?.architecture} manifest ${platformManifest.digest}`
+      );
+      manifest = await getManifest(
+        { imageDigest: platformManifest.digest },
+        `${imageTag}@${platformManifest.digest}`
+      );
+      if (!manifest) return null;
     }
 
-    log(`manifest schema version: ${manifest['schemaVersion'] ?? 'unknown'} for ${imageTag}`);
-    log(`manifest media type: ${manifest['mediaType'] ?? 'unknown'} for ${imageTag}`);
-
-    // Locate config digest in manifest (schema v2) to fetch the image config with labels
-    const digest = manifest['manifests']?.[0]?.['digest'] ?? manifest['config']?.digest;
+    // Locate config digest in image manifest to fetch the image config with labels
+    const digest = manifest.config?.digest;
     if (!digest) {
       return fail(log(`no config digest found in manifest for ${imageTag}`));
     }
@@ -384,12 +424,12 @@ async function fetchAllAppVersionsFromManifest(
 
     // Common places for labels
     let labels: Record<string, string> = {};
-    if (config['config']['Labels']) {
+    if (config['config']?.['Labels']) {
       labels = config['config']['Labels'];
-      log(`found ${labels.length} labels in config.Labels for ${imageTag}`);
-    } else if (config['container_config']['Labels']) {
+      log(`found ${Object.keys(labels).length} labels in config.Labels for ${imageTag}`);
+    } else if (config['container_config']?.['Labels']) {
       labels = config['container_config']['Labels'];
-      log(`found ${labels.length} labels in container_config.Labels for ${imageTag}`);
+      log(`found ${Object.keys(labels).length} labels in container_config.Labels for ${imageTag}`);
     } else {
       log(`no labels found in config for ${imageTag}`);
     }
